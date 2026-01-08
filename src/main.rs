@@ -1,3 +1,223 @@
-fn main() {
-    println!("Hello, world!");
+use crossterm::{
+    event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode},
+    execute,
+    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+};
+use ratatui::{
+    backend::CrosstermBackend,
+    layout::{Constraint, Direction, Layout},
+    style::{Color, Modifier, Style},
+    text::{Line, Span},
+    widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Wrap},
+    Terminal,
+};
+use std::{
+    error::Error,
+    fs,
+    io,
+    path::PathBuf,
+};
+
+struct App {
+    files: Vec<PathBuf>,
+    list_state: ListState,
+    file_content: String,
+    current_dir: PathBuf,
+}
+
+impl App {
+    fn new() -> Result<App, Box<dyn Error>> {
+        let current_dir = std::env::current_dir()?;
+        let mut app = App {
+            files: Vec::new(),
+            list_state: ListState::default(),
+            file_content: String::new(),
+            current_dir,
+        };
+        app.load_directory()?;
+        if !app.files.is_empty() {
+            app.list_state.select(Some(0));
+            app.load_file_content();
+        }
+        Ok(app)
+    }
+
+    fn load_directory(&mut self) -> Result<(), Box<dyn Error>> {
+        self.files.clear();
+        
+        let mut entries: Vec<_> = fs::read_dir(&self.current_dir)?
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .collect();
+        
+        entries.sort_by(|a, b| {
+            match (a.is_dir(), b.is_dir()) {
+                (true, false) => std::cmp::Ordering::Less,
+                (false, true) => std::cmp::Ordering::Greater,
+                _ => a.file_name().cmp(&b.file_name()),
+            }
+        });
+        
+        self.files = entries;
+        Ok(())
+    }
+
+    fn next(&mut self) {
+        let i = match self.list_state.selected() {
+            Some(i) => {
+                if i >= self.files.len() - 1 {
+                    0
+                } else {
+                    i + 1
+                }
+            }
+            None => 0,
+        };
+        self.list_state.select(Some(i));
+        self.load_file_content();
+    }
+
+    fn previous(&mut self) {
+        let i = match self.list_state.selected() {
+            Some(i) => {
+                if i == 0 {
+                    self.files.len() - 1
+                } else {
+                    i - 1
+                }
+            }
+            None => 0,
+        };
+        self.list_state.select(Some(i));
+        self.load_file_content();
+    }
+
+    fn load_file_content(&mut self) {
+        if let Some(i) = self.list_state.selected() {
+            if let Some(path) = self.files.get(i) {
+                if path.is_file() {
+                    match fs::read_to_string(path) {
+                        Ok(content) => self.file_content = content,
+                        Err(e) => self.file_content = format!("Error reading file: {}", e),
+                    }
+                } else if path.is_dir() {
+                    self.file_content = format!("[Directory: {}]", path.display());
+                }
+            }
+        }
+    }
+
+    fn enter_directory(&mut self) -> Result<(), Box<dyn Error>> {
+        if let Some(i) = self.list_state.selected() {
+            if let Some(path) = self.files.get(i) {
+                if path.is_dir() {
+                    self.current_dir = path.clone();
+                    self.load_directory()?;
+                    self.list_state.select(Some(0));
+                    self.load_file_content();
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn go_up_directory(&mut self) -> Result<(), Box<dyn Error>> {
+        if let Some(parent) = self.current_dir.parent() {
+            self.current_dir = parent.to_path_buf();
+            self.load_directory()?;
+            self.list_state.select(Some(0));
+            self.load_file_content();
+        }
+        Ok(())
+    }
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    enable_raw_mode()?;
+    let mut stdout = io::stdout();
+    execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
+    let backend = CrosstermBackend::new(stdout);
+    let mut terminal = Terminal::new(backend)?;
+
+    let app = App::new();
+    let res = run_app(&mut terminal, app);
+
+    disable_raw_mode()?;
+    execute!(
+        terminal.backend_mut(),
+        LeaveAlternateScreen,
+        DisableMouseCapture
+    )?;
+    terminal.show_cursor()?;
+
+    if let Err(err) = res {
+        println!("Error: {:?}", err);
+    }
+
+    Ok(())
+}
+
+fn run_app<B: ratatui::backend::Backend>(
+    terminal: &mut Terminal<B>,
+    app: Result<App, Box<dyn Error>>,
+) -> Result<(), Box<dyn Error>> 
+where
+    <B as ratatui::backend::Backend>::Error: 'static,
+{
+    let mut app = app?;
+    
+    loop {
+        terminal.draw(|f| {
+            let chunks = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([Constraint::Percentage(30), Constraint::Percentage(70)].as_ref())
+                .split(f.area());
+
+            let items: Vec<ListItem> = app
+                .files
+                .iter()
+                .map(|path| {
+                    let name = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("?");
+                    let prefix = if path.is_dir() { "📁 " } else { "📄 " };
+                    ListItem::new(Line::from(vec![
+                        Span::raw(prefix),
+                        Span::raw(name),
+                    ]))
+                })
+                .collect();
+
+            let items = List::new(items)
+                .block(Block::default()
+                    .borders(Borders::ALL)
+                    .title(format!(" {} ", app.current_dir.display())))
+                .highlight_style(
+                    Style::default()
+                        .bg(Color::Blue)
+                        .add_modifier(Modifier::BOLD),
+                )
+                .highlight_symbol(">> ");
+
+            f.render_stateful_widget(items, chunks[0], &mut app.list_state);
+
+            let content = Paragraph::new(app.file_content.as_str())
+                .block(Block::default().borders(Borders::ALL).title(" File Content "))
+                .wrap(Wrap { trim: false });
+
+            f.render_widget(content, chunks[1]);
+        })?;
+
+        if let Event::Key(key) = event::read()? {
+            match key.code {
+                KeyCode::Char('q') => return Ok(()),
+                KeyCode::Down | KeyCode::Char('j') => app.next(),
+                KeyCode::Up | KeyCode::Char('k') => app.previous(),
+                KeyCode::Enter => app.enter_directory()?,
+                KeyCode::Backspace | KeyCode::Char('h') => app.go_up_directory()?,
+                _ => {}
+            }
+        }
+    }
 }
