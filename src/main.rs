@@ -47,13 +47,30 @@ impl App {
         
         let mut entries: Vec<(PathBuf, usize)> = Vec::new();
         
-        // Load current directory entries
-        let mut current_entries: Vec<_> = fs::read_dir(&self.current_dir)?
+        // Recursively load directory contents up to max_depth
+        self.load_directory_recursive(&self.current_dir.clone(), 0, 3, &mut entries)?;
+        
+        self.files = entries;
+        Ok(())
+    }
+    
+    fn load_directory_recursive(
+        &self,
+        path: &PathBuf,
+        current_depth: usize,
+        max_depth: usize,
+        entries: &mut Vec<(PathBuf, usize)>,
+    ) -> Result<(), Box<dyn Error>> {
+        if current_depth > max_depth {
+            return Ok(());
+        }
+        
+        let mut dir_entries: Vec<_> = fs::read_dir(path)?
             .filter_map(|e| e.ok())
             .map(|e| e.path())
             .collect();
         
-        current_entries.sort_by(|a, b| {
+        dir_entries.sort_by(|a, b| {
             match (a.is_dir(), b.is_dir()) {
                 (true, false) => std::cmp::Ordering::Less,
                 (false, true) => std::cmp::Ordering::Greater,
@@ -61,34 +78,15 @@ impl App {
             }
         });
         
-        // Add current directory entries and their subdirectory contents
-        for path in current_entries {
-            entries.push((path.clone(), 0));
+        for entry in dir_entries {
+            entries.push((entry.clone(), current_depth));
             
-            // If it's a directory, add its contents at depth 1
-            if path.is_dir() {
-                if let Ok(sub_entries) = fs::read_dir(&path) {
-                    let mut sub_paths: Vec<_> = sub_entries
-                        .filter_map(|e| e.ok())
-                        .map(|e| e.path())
-                        .collect();
-                    
-                    sub_paths.sort_by(|a, b| {
-                        match (a.is_dir(), b.is_dir()) {
-                            (true, false) => std::cmp::Ordering::Less,
-                            (false, true) => std::cmp::Ordering::Greater,
-                            _ => a.file_name().cmp(&b.file_name()),
-                        }
-                    });
-                    
-                    for sub_path in sub_paths {
-                        entries.push((sub_path, 1));
-                    }
-                }
+            // Recursively load subdirectories
+            if entry.is_dir() && current_depth < max_depth {
+                let _ = self.load_directory_recursive(&entry, current_depth + 1, max_depth, entries);
             }
         }
         
-        self.files = entries;
         Ok(())
     }
 
@@ -253,4 +251,3 @@ where
         }
     }
 }
-
