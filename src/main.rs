@@ -19,7 +19,7 @@ use std::{
 };
 
 struct App {
-    files: Vec<PathBuf>,
+    files: Vec<(PathBuf, usize)>, // (path, depth)
     list_state: ListState,
     file_content: String,
     current_dir: PathBuf,
@@ -45,18 +45,48 @@ impl App {
     fn load_directory(&mut self) -> Result<(), Box<dyn Error>> {
         self.files.clear();
         
-        let mut entries: Vec<_> = fs::read_dir(&self.current_dir)?
+        let mut entries: Vec<(PathBuf, usize)> = Vec::new();
+        
+        // Load current directory entries
+        let mut current_entries: Vec<_> = fs::read_dir(&self.current_dir)?
             .filter_map(|e| e.ok())
             .map(|e| e.path())
             .collect();
         
-        entries.sort_by(|a, b| {
+        current_entries.sort_by(|a, b| {
             match (a.is_dir(), b.is_dir()) {
                 (true, false) => std::cmp::Ordering::Less,
                 (false, true) => std::cmp::Ordering::Greater,
                 _ => a.file_name().cmp(&b.file_name()),
             }
         });
+        
+        // Add current directory entries and their subdirectory contents
+        for path in current_entries {
+            entries.push((path.clone(), 0));
+            
+            // If it's a directory, add its contents at depth 1
+            if path.is_dir() {
+                if let Ok(sub_entries) = fs::read_dir(&path) {
+                    let mut sub_paths: Vec<_> = sub_entries
+                        .filter_map(|e| e.ok())
+                        .map(|e| e.path())
+                        .collect();
+                    
+                    sub_paths.sort_by(|a, b| {
+                        match (a.is_dir(), b.is_dir()) {
+                            (true, false) => std::cmp::Ordering::Less,
+                            (false, true) => std::cmp::Ordering::Greater,
+                            _ => a.file_name().cmp(&b.file_name()),
+                        }
+                    });
+                    
+                    for sub_path in sub_paths {
+                        entries.push((sub_path, 1));
+                    }
+                }
+            }
+        }
         
         self.files = entries;
         Ok(())
@@ -94,7 +124,7 @@ impl App {
 
     fn load_file_content(&mut self) {
         if let Some(i) = self.list_state.selected() {
-            if let Some(path) = self.files.get(i) {
+            if let Some((path, _)) = self.files.get(i) {
                 if path.is_file() {
                     match fs::read_to_string(path) {
                         Ok(content) => self.file_content = content,
@@ -109,7 +139,7 @@ impl App {
 
     fn enter_directory(&mut self) -> Result<(), Box<dyn Error>> {
         if let Some(i) = self.list_state.selected() {
-            if let Some(path) = self.files.get(i) {
+            if let Some((path, _)) = self.files.get(i) {
                 if path.is_dir() {
                     self.current_dir = path.clone();
                     self.load_directory()?;
@@ -176,13 +206,15 @@ where
             let items: Vec<ListItem> = app
                 .files
                 .iter()
-                .map(|path| {
+                .map(|(path, depth)| {
                     let name = path
                         .file_name()
                         .and_then(|n| n.to_str())
                         .unwrap_or("?");
                     let prefix = if path.is_dir() { "📁 " } else { "📄 " };
+                    let indent = "  ".repeat(*depth);
                     ListItem::new(Line::from(vec![
+                        Span::raw(indent),
                         Span::raw(prefix),
                         Span::raw(name),
                     ]))
@@ -221,3 +253,4 @@ where
         }
     }
 }
+
