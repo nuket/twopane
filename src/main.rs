@@ -120,6 +120,37 @@ impl App {
         self.load_file_content();
     }
 
+    fn page_down(&mut self, page_size: usize) {
+        let i = match self.list_state.selected() {
+            Some(i) => {
+                let next = i + page_size;
+                if next >= self.files.len() {
+                    self.files.len() - 1
+                } else {
+                    next
+                }
+            }
+            None => 0,
+        };
+        self.list_state.select(Some(i));
+        self.load_file_content();
+    }
+
+    fn page_up(&mut self, page_size: usize) {
+        let i = match self.list_state.selected() {
+            Some(i) => {
+                if i < page_size {
+                    0
+                } else {
+                    i - page_size
+                }
+            }
+            None => 0,
+        };
+        self.list_state.select(Some(i));
+        self.load_file_content();
+    }
+
     fn load_file_content(&mut self) {
         if let Some(i) = self.list_state.selected() {
             if let Some((path, _)) = self.files.get(i) {
@@ -193,6 +224,7 @@ where
     <B as ratatui::backend::Backend>::Error: 'static,
 {
     let mut app = app?;
+    let mut left_panel_height: usize = 20; // Default page size
     
     loop {
         terminal.draw(|f| {
@@ -237,6 +269,9 @@ where
                 .wrap(Wrap { trim: false });
 
             f.render_widget(content, chunks[1]);
+            
+            // Update the panel height for page size calculation
+            left_panel_height = chunks[0].height.saturating_sub(2) as usize; // Subtract 2 for borders
         })?;
 
         if let Event::Key(key) = event::read()? {
@@ -244,6 +279,8 @@ where
                 KeyCode::Char('q') => return Ok(()),
                 KeyCode::Down | KeyCode::Char('j') => app.next(),
                 KeyCode::Up | KeyCode::Char('k') => app.previous(),
+                KeyCode::PageDown => app.page_down(left_panel_height),
+                KeyCode::PageUp => app.page_up(left_panel_height),
                 KeyCode::Enter => app.enter_directory()?,
                 KeyCode::Backspace | KeyCode::Char('h') => app.go_up_directory()?,
                 _ => {}
