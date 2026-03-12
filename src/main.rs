@@ -206,6 +206,15 @@ impl App {
         self.content_scroll = self.content_scroll.saturating_sub(amount);
     }
 
+    fn scroll_content_to_top(&mut self) {
+        self.content_scroll = 0;
+    }
+
+    fn scroll_content_to_bottom(&mut self, panel_height: u16) {
+        let total_lines = self.file_content.lines().count() as u16;
+        self.content_scroll = total_lines.saturating_sub(panel_height);
+    }
+
     fn enter_directory(&mut self) -> Result<(), Box<dyn Error>> {
         if let Some(i) = self.list_state.selected() {
             if let Some((path, _)) = self.files.get(i) {
@@ -456,6 +465,8 @@ where
                         app.scroll_content_up(right_panel_height);
                     }
                 }
+                KeyCode::Home if app.focus == Focus::Content => app.scroll_content_to_top(),
+                KeyCode::End if app.focus == Focus::Content => app.scroll_content_to_bottom(right_panel_height),
                 KeyCode::Enter => app.enter_directory()?,
                 KeyCode::Backspace | KeyCode::Char('h') => app.go_up_directory()?,
                 _ => {}
