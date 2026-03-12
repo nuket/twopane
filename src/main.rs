@@ -20,7 +20,7 @@ enum Focus {
 use std::{
     error::Error,
     fs,
-    io,
+    io::{self, Write},
     path::PathBuf,
 };
 
@@ -31,6 +31,7 @@ struct App {
     current_dir: PathBuf,
     focus: Focus,
     content_scroll: u16,
+    is_image: bool,
 }
 
 impl App {
@@ -43,6 +44,7 @@ impl App {
             current_dir,
             focus: Focus::Tree,
             content_scroll: 0,
+            is_image: false,
         };
         app.load_directory()?;
         if !app.files.is_empty() {
@@ -165,11 +167,22 @@ impl App {
         if let Some(i) = self.list_state.selected() {
             if let Some((path, _)) = self.files.get(i) {
                 if path.is_file() {
-                    match fs::read_to_string(path) {
-                        Ok(content) => self.file_content = content,
-                        Err(e) => self.file_content = format!("Error reading file: {}", e),
+                    let ext = path.extension()
+                        .and_then(|e| e.to_str())
+                        .map(|e| e.to_lowercase())
+                        .unwrap_or_default();
+                    if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "tiff" | "tif") {
+                        self.is_image = true;
+                        self.file_content = String::new();
+                    } else {
+                        self.is_image = false;
+                        match fs::read_to_string(path) {
+                            Ok(content) => self.file_content = content,
+                            Err(e) => self.file_content = format!("Error reading file: {}", e),
+                        }
                     }
                 } else if path.is_dir() {
+                    self.is_image = false;
                     self.file_content = format!("[Directory: {}]", path.display());
                 }
                 self.content_scroll = 0;
@@ -212,6 +225,59 @@ impl App {
     }
 }
 
+fn display_kitty_image(path: &PathBuf, area: ratatui::layout::Rect) -> Result<(), Box<dyn Error>> {
+    use base64::{Engine as _, engine::general_purpose};
+
+    let x = area.x + 1;
+    let y = area.y + 1;
+    let cols = area.width.saturating_sub(2);
+    let rows = area.height.saturating_sub(2);
+
+    if cols == 0 || rows == 0 {
+        return Ok(());
+    }
+
+    let img = image::open(path)?;
+    // Terminal cells are roughly 8×16 pixels; scale image to fit the panel
+    let img = img.resize(cols as u32 * 8, rows as u32 * 16, image::imageops::FilterType::Lanczos3);
+    let rgba = img.to_rgba8();
+    let (img_w, img_h) = rgba.dimensions();
+    let encoded = general_purpose::STANDARD.encode(rgba.into_raw());
+    let encoded_bytes = encoded.as_bytes();
+
+    let mut stdout = io::stdout();
+
+    // Clear any previously displayed Kitty images
+    write!(stdout, "\x1b_Ga=d,d=A\x1b\\")?;
+
+    // Position cursor at top-left of content area (inside border)
+    execute!(stdout, crossterm::cursor::MoveTo(x, y))?;
+
+    // Transmit image in chunks of 4096 base64 characters
+    let total = encoded_bytes.len();
+    let mut offset = 0;
+    let mut first = true;
+
+    while offset < total {
+        let end = (offset + 4096).min(total);
+        let chunk = std::str::from_utf8(&encoded_bytes[offset..end])?;
+        let m = if end < total { 1 } else { 0 };
+
+        if first {
+            write!(stdout, "\x1b_Ga=T,f=32,s={},v={},c={},r={},m={};{}\x1b\\",
+                   img_w, img_h, cols, rows, m, chunk)?;
+            first = false;
+        } else {
+            write!(stdout, "\x1b_Gm={};{}\x1b\\", m, chunk)?;
+        }
+
+        offset = end;
+    }
+
+    stdout.flush()?;
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     enable_raw_mode()?;
     let mut stdout = io::stdout();
@@ -247,6 +313,8 @@ where
     let mut app = app?;
     let mut left_panel_height: usize = 20; // Default page size
     let mut right_panel_height: u16 = 20; // Default content page size
+    let mut content_area = ratatui::layout::Rect::default();
+    let mut prev_was_image = false;
 
     loop {
         terminal.draw(|f| {
@@ -301,20 +369,39 @@ where
                 Style::default()
             };
 
-            let content = Paragraph::new(app.file_content.as_str())
-                .block(Block::default()
-                    .borders(Borders::ALL)
-                    .border_style(content_border_style)
-                    .title(" File Content "))
-                .wrap(Wrap { trim: false })
-                .scroll((app.content_scroll, 0));
+            let content_block = Block::default()
+                .borders(Borders::ALL)
+                .border_style(content_border_style)
+                .title(" File Content ");
 
-            f.render_widget(content, chunks[1]);
+            if app.is_image {
+                f.render_widget(content_block, chunks[1]);
+            } else {
+                let content = Paragraph::new(app.file_content.as_str())
+                    .block(content_block)
+                    .wrap(Wrap { trim: false })
+                    .scroll((app.content_scroll, 0));
+                f.render_widget(content, chunks[1]);
+            }
 
-            // Update panel heights for page size calculation
+            // Update panel heights and content area for page size / image placement
             left_panel_height = chunks[0].height.saturating_sub(2) as usize;
             right_panel_height = chunks[1].height.saturating_sub(2);
+            content_area = chunks[1];
         })?;
+
+        if app.is_image {
+            if let Some(i) = app.list_state.selected() {
+                if let Some((path, _)) = app.files.get(i) {
+                    display_kitty_image(path, content_area)?;
+                }
+            }
+        } else if prev_was_image {
+            let mut stdout = io::stdout();
+            write!(stdout, "\x1b_Ga=d,d=A\x1b\\")?;
+            stdout.flush()?;
+        }
+        prev_was_image = app.is_image;
 
         if let Event::Key(key) = event::read()? {
             match key.code {
