@@ -177,8 +177,10 @@ impl App {
         }
     }
 
-    fn scroll_content_down(&mut self, amount: u16) {
-        self.content_scroll = self.content_scroll.saturating_add(amount);
+    fn scroll_content_down(&mut self, amount: u16, panel_height: u16) {
+        let total_lines = self.file_content.lines().count() as u16;
+        let max_scroll = total_lines.saturating_sub(panel_height);
+        self.content_scroll = self.content_scroll.saturating_add(amount).min(max_scroll);
     }
 
     fn scroll_content_up(&mut self, amount: u16) {
@@ -330,7 +332,7 @@ where
                     if app.focus == Focus::Tree {
                         app.page_down(left_panel_height);
                     } else {
-                        app.scroll_content_down(right_panel_height);
+                        app.scroll_content_down(right_panel_height, right_panel_height);
                     }
                 }
                 KeyCode::PageUp => {
