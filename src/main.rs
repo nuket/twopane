@@ -33,6 +33,8 @@ struct App {
     focus: Focus,
     content_scroll: u16,
     is_image: bool,
+    hex_view: bool,
+    file_bytes: Vec<u8>,
     // LRU cache of encoded images: (path, cols, rows, base64_data, img_w, img_h).
     // cols/rows are included so a terminal resize triggers re-encoding at the new size.
     // Most-recently-used entry is at the back; oldest is at the front (evicted first).
@@ -50,6 +52,8 @@ impl App {
             focus: Focus::Tree,
             content_scroll: 0,
             is_image: false,
+            hex_view: false,
+            file_bytes: Vec::new(),
             image_cache: VecDeque::new(),
         };
         app.load_directory()?;
@@ -180,25 +184,61 @@ impl App {
                     if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "tiff" | "tif") {
                         self.is_image = true;
                         self.file_content = String::new();
+                        self.file_bytes = fs::read(path).unwrap_or_default();
                     } else {
                         self.is_image = false;
-                        match fs::read_to_string(path) {
-                            Ok(content) => self.file_content = content,
-                            Err(e) => self.file_content = format!("Error reading file: {}", e),
+                        match fs::read(path) {
+                            Ok(bytes) => {
+                                self.file_content = String::from_utf8_lossy(&bytes).into_owned();
+                                self.file_bytes = bytes;
+                            }
+                            Err(e) => {
+                                self.file_content = format!("Error reading file: {}", e);
+                                self.file_bytes = Vec::new();
+                            }
                         }
                     }
                 } else if path.is_dir() {
                     self.is_image = false;
                     self.file_content = format!("[Directory: {}]", path.display());
+                    self.file_bytes = Vec::new();
                 }
                 self.content_scroll = 0;
             }
         }
     }
 
+    fn hex_content(&self) -> String {
+        let mut out = String::new();
+        for (i, chunk) in self.file_bytes.chunks(16).enumerate() {
+            out.push_str(&format!("{:08x}  ", i * 16));
+            for j in 0..16 {
+                if j == 8 { out.push(' '); }
+                if j < chunk.len() {
+                    out.push_str(&format!("{:02x} ", chunk[j]));
+                } else {
+                    out.push_str("   ");
+                }
+            }
+            out.push_str(" |");
+            for &b in chunk {
+                out.push(if b.is_ascii_graphic() || b == b' ' { b as char } else { '.' });
+            }
+            out.push_str("|\n");
+        }
+        out
+    }
+
+    fn content_line_count(&self) -> u16 {
+        if self.hex_view {
+            ((self.file_bytes.len() + 15) / 16) as u16
+        } else {
+            self.file_content.lines().count() as u16
+        }
+    }
+
     fn scroll_content_down(&mut self, amount: u16, panel_height: u16) {
-        let total_lines = self.file_content.lines().count() as u16;
-        let max_scroll = total_lines.saturating_sub(panel_height);
+        let max_scroll = self.content_line_count().saturating_sub(panel_height);
         self.content_scroll = self.content_scroll.saturating_add(amount).min(max_scroll);
     }
 
@@ -211,8 +251,7 @@ impl App {
     }
 
     fn scroll_content_to_bottom(&mut self, panel_height: u16) {
-        let total_lines = self.file_content.lines().count() as u16;
-        self.content_scroll = total_lines.saturating_sub(panel_height);
+        self.content_scroll = self.content_line_count().saturating_sub(panel_height);
     }
 
     fn enter_directory(&mut self) -> Result<(), Box<dyn Error>> {
@@ -405,15 +444,21 @@ where
                 Style::default()
             };
 
+            let content_title = if app.hex_view { " Hex View " } else { " File Content " };
             let content_block = Block::default()
                 .borders(Borders::ALL)
                 .border_style(content_border_style)
-                .title(" File Content ");
+                .title(content_title);
 
-            if app.is_image {
+            if app.is_image && !app.hex_view {
                 f.render_widget(content_block, chunks[1]);
             } else {
-                let content = Paragraph::new(app.file_content.as_str())
+                let text = if app.hex_view {
+                    app.hex_content()
+                } else {
+                    app.file_content.clone()
+                };
+                let content = Paragraph::new(text)
                     .block(content_block)
                     .wrap(Wrap { trim: false })
                     .scroll((app.content_scroll, 0));
@@ -426,7 +471,8 @@ where
             content_area = chunks[1];
         })?;
 
-        if app.is_image {
+        let show_kitty = app.is_image && !app.hex_view;
+        if show_kitty {
             if let Some(i) = app.list_state.selected() {
                 if let Some((path, _)) = app.files.get(i) {
                     display_kitty_image(path, content_area, &mut app.image_cache)?;
@@ -437,11 +483,15 @@ where
             write!(stdout, "\x1b_Ga=d,d=A\x1b\\")?;
             stdout.flush()?;
         }
-        prev_was_image = app.is_image;
+        prev_was_image = show_kitty;
 
         if let Event::Key(key) = event::read()? {
             match key.code {
                 KeyCode::Char('q') => return Ok(()),
+                KeyCode::F(4) => {
+                    app.hex_view = !app.hex_view;
+                    app.content_scroll = 0;
+                }
                 KeyCode::Tab => {
                     app.focus = if app.focus == Focus::Tree {
                         Focus::Content
