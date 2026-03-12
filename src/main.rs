@@ -444,11 +444,18 @@ where
                 Style::default()
             };
 
-            let content_title = if app.hex_view { " Hex View " } else { " File Content " };
+            let tab_normal = Style::default();
+            let tab_active = Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD);
+            let title = Line::from(vec![
+                Span::styled(" File Content ", if !app.hex_view { tab_active } else { tab_normal }),
+                Span::raw("│"),
+                Span::styled(" Hex View (Toggle with F4) ", if app.hex_view { tab_active } else { tab_normal }),
+            ]);
+
             let content_block = Block::default()
                 .borders(Borders::ALL)
                 .border_style(content_border_style)
-                .title(content_title);
+                .title(title);
 
             if app.is_image && !app.hex_view {
                 f.render_widget(content_block, chunks[1]);
