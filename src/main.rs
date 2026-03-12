@@ -18,6 +18,7 @@ enum Focus {
     Content,
 }
 use std::{
+    collections::VecDeque,
     error::Error,
     fs,
     io::{self, Write},
@@ -32,9 +33,10 @@ struct App {
     focus: Focus,
     content_scroll: u16,
     is_image: bool,
-    // Cached encoded image: (path, cols, rows, base64_data, img_w, img_h)
+    // LRU cache of encoded images: (path, cols, rows, base64_data, img_w, img_h).
     // cols/rows are included so a terminal resize triggers re-encoding at the new size.
-    image_cache: Option<(PathBuf, u16, u16, String, u32, u32)>,
+    // Most-recently-used entry is at the back; oldest is at the front (evicted first).
+    image_cache: VecDeque<(PathBuf, u16, u16, String, u32, u32)>,
 }
 
 impl App {
@@ -48,7 +50,7 @@ impl App {
             focus: Focus::Tree,
             content_scroll: 0,
             is_image: false,
-            image_cache: None,
+            image_cache: VecDeque::new(),
         };
         app.load_directory()?;
         if !app.files.is_empty() {
@@ -232,7 +234,7 @@ impl App {
 fn display_kitty_image(
     path: &PathBuf,
     area: ratatui::layout::Rect,
-    cache: &mut Option<(PathBuf, u16, u16, String, u32, u32)>,
+    cache: &mut VecDeque<(PathBuf, u16, u16, String, u32, u32)>,
 ) -> Result<(), Box<dyn Error>> {
     use base64::{Engine as _, engine::general_purpose};
 
@@ -245,21 +247,28 @@ fn display_kitty_image(
         return Ok(());
     }
 
-    // Use cached encoding if path and panel size match, otherwise re-encode and cache.
-    let cache_hit = cache.as_ref()
-        .map_or(false, |(p, c, r, _, _, _)| p == path && *c == cols && *r == rows);
+    // Look up the entry in the LRU cache.
+    let cache_pos = cache.iter().position(|(p, c, r, _, _, _)| p == path && *c == cols && *r == rows);
 
-    if !cache_hit {
+    if let Some(pos) = cache_pos {
+        // Move the hit entry to the back (most-recently-used position).
+        let entry = cache.remove(pos).unwrap();
+        cache.push_back(entry);
+    } else {
+        // Cache miss: decode, scale, and encode the image.
         let img = image::open(path)?;
-        // Terminal cells are roughly 8×16 pixels; scale image to fit the panel
+        // Terminal cells are roughly 8×16 pixels; scale image to fit the panel.
         let img = img.resize(cols as u32 * 8, rows as u32 * 16, image::imageops::FilterType::Lanczos3);
         let rgba = img.to_rgba8();
         let (img_w, img_h) = rgba.dimensions();
         let encoded = general_purpose::STANDARD.encode(rgba.into_raw());
-        *cache = Some((path.clone(), cols, rows, encoded, img_w, img_h));
+        if cache.len() == 10 {
+            cache.pop_front(); // evict least-recently-used
+        }
+        cache.push_back((path.clone(), cols, rows, encoded, img_w, img_h));
     }
 
-    let (_, _, _, encoded, img_w, img_h) = cache.as_ref().unwrap();
+    let (_, _, _, encoded, img_w, img_h) = cache.back().unwrap();
     let (img_w, img_h) = (*img_w, *img_h);
     let encoded_bytes = encoded.as_bytes();
 
