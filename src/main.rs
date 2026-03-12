@@ -11,6 +11,12 @@ use ratatui::{
     widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Wrap},
     Terminal,
 };
+
+#[derive(PartialEq)]
+enum Focus {
+    Tree,
+    Content,
+}
 use std::{
     error::Error,
     fs,
@@ -23,6 +29,8 @@ struct App {
     list_state: ListState,
     file_content: String,
     current_dir: PathBuf,
+    focus: Focus,
+    content_scroll: u16,
 }
 
 impl App {
@@ -33,6 +41,8 @@ impl App {
             list_state: ListState::default(),
             file_content: String::new(),
             current_dir,
+            focus: Focus::Tree,
+            content_scroll: 0,
         };
         app.load_directory()?;
         if !app.files.is_empty() {
@@ -162,8 +172,17 @@ impl App {
                 } else if path.is_dir() {
                     self.file_content = format!("[Directory: {}]", path.display());
                 }
+                self.content_scroll = 0;
             }
         }
+    }
+
+    fn scroll_content_down(&mut self, amount: u16) {
+        self.content_scroll = self.content_scroll.saturating_add(amount);
+    }
+
+    fn scroll_content_up(&mut self, amount: u16) {
+        self.content_scroll = self.content_scroll.saturating_sub(amount);
     }
 
     fn enter_directory(&mut self) -> Result<(), Box<dyn Error>> {
@@ -225,13 +244,16 @@ where
 {
     let mut app = app?;
     let mut left_panel_height: usize = 20; // Default page size
-    
+    let mut right_panel_height: u16 = 20; // Default content page size
+
     loop {
         terminal.draw(|f| {
             let chunks = Layout::default()
                 .direction(Direction::Horizontal)
                 .constraints([Constraint::Percentage(30), Constraint::Percentage(70)].as_ref())
                 .split(f.area());
+
+            let tree_focused = app.focus == Focus::Tree;
 
             let items: Vec<ListItem> = app
                 .files
@@ -251,9 +273,16 @@ where
                 })
                 .collect();
 
+            let tree_border_style = if tree_focused {
+                Style::default().fg(Color::Yellow)
+            } else {
+                Style::default()
+            };
+
             let items = List::new(items)
                 .block(Block::default()
                     .borders(Borders::ALL)
+                    .border_style(tree_border_style)
                     .title(format!(" {} ", app.current_dir.display())))
                 .highlight_style(
                     Style::default()
@@ -264,23 +293,53 @@ where
 
             f.render_stateful_widget(items, chunks[0], &mut app.list_state);
 
+            let content_border_style = if !tree_focused {
+                Style::default().fg(Color::Yellow)
+            } else {
+                Style::default()
+            };
+
             let content = Paragraph::new(app.file_content.as_str())
-                .block(Block::default().borders(Borders::ALL).title(" File Content "))
-                .wrap(Wrap { trim: false });
+                .block(Block::default()
+                    .borders(Borders::ALL)
+                    .border_style(content_border_style)
+                    .title(" File Content "))
+                .wrap(Wrap { trim: false })
+                .scroll((app.content_scroll, 0));
 
             f.render_widget(content, chunks[1]);
-            
-            // Update the panel height for page size calculation
-            left_panel_height = chunks[0].height.saturating_sub(2) as usize; // Subtract 2 for borders
+
+            // Update panel heights for page size calculation
+            left_panel_height = chunks[0].height.saturating_sub(2) as usize;
+            right_panel_height = chunks[1].height.saturating_sub(2);
         })?;
 
         if let Event::Key(key) = event::read()? {
             match key.code {
                 KeyCode::Char('q') => return Ok(()),
-                KeyCode::Down | KeyCode::Char('j') => app.next(),
-                KeyCode::Up | KeyCode::Char('k') => app.previous(),
-                KeyCode::PageDown => app.page_down(left_panel_height),
-                KeyCode::PageUp => app.page_up(left_panel_height),
+                KeyCode::Tab => {
+                    app.focus = if app.focus == Focus::Tree {
+                        Focus::Content
+                    } else {
+                        Focus::Tree
+                    };
+                }
+                KeyCode::Down | KeyCode::Char('j') if app.focus == Focus::Tree => app.next(),
+                KeyCode::Up | KeyCode::Char('k') if app.focus == Focus::Tree => app.previous(),
+                KeyCode::PageDown => {
+                    if app.focus == Focus::Tree {
+                        app.page_down(left_panel_height);
+                    } else {
+                        app.scroll_content_down(right_panel_height);
+                    }
+                }
+                KeyCode::PageUp => {
+                    if app.focus == Focus::Tree {
+                        app.page_up(left_panel_height);
+                    } else {
+                        app.scroll_content_up(right_panel_height);
+                    }
+                }
                 KeyCode::Enter => app.enter_directory()?,
                 KeyCode::Backspace | KeyCode::Char('h') => app.go_up_directory()?,
                 _ => {}
