@@ -274,7 +274,7 @@ where
                 .collect();
 
             let tree_border_style = if tree_focused {
-                Style::default().fg(Color::Yellow)
+                Style::default().fg(Color::Red)
             } else {
                 Style::default()
             };
@@ -294,7 +294,7 @@ where
             f.render_stateful_widget(items, chunks[0], &mut app.list_state);
 
             let content_border_style = if !tree_focused {
-                Style::default().fg(Color::Yellow)
+                Style::default().fg(Color::Red)
             } else {
                 Style::default()
             };
