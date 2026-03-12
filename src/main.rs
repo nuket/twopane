@@ -465,6 +465,14 @@ where
                         app.scroll_content_up(right_panel_height);
                     }
                 }
+                KeyCode::Home if app.focus == Focus::Tree => {
+                    app.list_state.select(Some(0));
+                    app.load_file_content();
+                }
+                KeyCode::End if app.focus == Focus::Tree => {
+                    app.list_state.select(Some(app.files.len() - 1));
+                    app.load_file_content();
+                }
                 KeyCode::Home if app.focus == Focus::Content => app.scroll_content_to_top(),
                 KeyCode::End if app.focus == Focus::Content => app.scroll_content_to_bottom(right_panel_height),
                 KeyCode::Enter => app.enter_directory()?,
