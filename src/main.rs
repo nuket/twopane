@@ -143,7 +143,7 @@ impl App {
             Some(i) => {
                 let next = i + page_size;
                 if next >= self.files.len() {
-                    0
+                    self.files.len() - 1
                 } else {
                     next
                 }
@@ -158,7 +158,7 @@ impl App {
         let i = match self.list_state.selected() {
             Some(i) => {
                 if i < page_size {
-                    self.files.len() - 1
+                    0
                 } else {
                     i - page_size
                 }
