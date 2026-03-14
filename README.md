@@ -1,20 +1,42 @@
-# twopane
+# Treepane
 
-A vibe-coded two-panel text file viewer inspired by text utilities from the 80s (XTree Gold, Norton Commander).
+A fast, dual-panel terminal file viewer written in Rust — inspired by text-based utilities from the 80s (XTree Gold / Norton Commander).
+The entire app lives in a single ~550-line `src/main.rs`.
 
-But faster than Midnight Commander and others, where you have to navigate into and out of the files.
+It's faster than Midnight Commander and Nautilus, where you always have to navigate into and out of files and wait for an associated editor to open / close. Skip those steps.
 
-This is a fast preview for text files.
+It's a fast preview for text files.
 
 ![Screenshot of twopane](thumbnail.png)
 
-## `rust:latest` Docker image needs cargo dependency caching
+## What it does
+- **Left panel**: file tree with recursive directory scanning (up to depth 3)
+- **Right panel**: file content preview — text with wrapping/scrolling, hex dump, or images via the Kitty terminal graphics protocol
+- Vim-style navigation (hjkl), Tab to switch focus, F4 to toggle hex view
 
-Naive use of the `rust:latest` Docker image will cause cargo to fetch source dependencies
-repeately.
+## Key data structures
+- `App` struct holds the file list, selection state, content buffer, raw bytes, scroll position, and an LRU image cache
+- `Focus` enum tracks which panel has keyboard focus (Tree vs. Content)
 
-It is absolutely imperative to bind-mount a cache folder for the build process. This is
-taken care by the build script.
+## Dependencies
+| Crate | Purpose |
+|---|---|
+| `ratatui` | TUI rendering framework |
+| `crossterm` | Terminal raw mode + events |
+| `image` | Image decoding/scaling |
+| `base64` | Kitty protocol image encoding |
+
+## Build & release
+- `build.sh` uses Docker + cargo caching for local builds
+- GitHub Actions (`.github/workflows/release.yml`) publishes static binaries for Linux (musl), macOS (x86_64 + aarch64), and Windows on version tags
+
+## Bootnotes -- `rust:latest` Docker image needs cargo dependency caching
+
+Naive use of the `rust:latest` Docker image causes `cargo` to download 
+source dependencies repeatedly.
+
+It is imperative to bind-mount a cache folder for the build process. 
+This is taken care by the build script.
 
 ```
 $ ./build.sh
@@ -36,4 +58,3 @@ $ ./build.sh
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.10s
 [0.513s] --> [0]
 ```
-
