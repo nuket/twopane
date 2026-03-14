@@ -189,7 +189,8 @@ impl App {
                         self.is_image = false;
                         match fs::read(path) {
                             Ok(bytes) => {
-                                self.file_content = String::from_utf8_lossy(&bytes).into_owned();
+                                self.file_content = String::from_utf8_lossy(&bytes)
+                                    .replace('\t', "    ");
                                 self.file_bytes = bytes;
                             }
                             Err(e) => {
@@ -229,16 +230,25 @@ impl App {
         out
     }
 
-    fn content_line_count(&self) -> u16 {
+    fn content_line_count(&self, panel_width: u16) -> u16 {
         if self.hex_view {
             ((self.file_bytes.len() + 15) / 16) as u16
-        } else {
+        } else if panel_width == 0 {
             self.file_content.lines().count() as u16
+        } else {
+            let width = panel_width as usize;
+            self.file_content
+                .lines()
+                .map(|line| {
+                    let len = line.chars().count();
+                    if len == 0 { 1 } else { (len + width - 1) / width }
+                })
+                .sum::<usize>() as u16
         }
     }
 
-    fn scroll_content_down(&mut self, amount: u16, panel_height: u16) {
-        let max_scroll = self.content_line_count().saturating_sub(panel_height);
+    fn scroll_content_down(&mut self, amount: u16, panel_height: u16, panel_width: u16) {
+        let max_scroll = self.content_line_count(panel_width).saturating_sub(panel_height);
         self.content_scroll = self.content_scroll.saturating_add(amount).min(max_scroll);
     }
 
@@ -250,8 +260,8 @@ impl App {
         self.content_scroll = 0;
     }
 
-    fn scroll_content_to_bottom(&mut self, panel_height: u16) {
-        self.content_scroll = self.content_line_count().saturating_sub(panel_height);
+    fn scroll_content_to_bottom(&mut self, panel_height: u16, panel_width: u16) {
+        self.content_scroll = self.content_line_count(panel_width).saturating_sub(panel_height);
     }
 
     fn enter_directory(&mut self) -> Result<(), Box<dyn Error>> {
@@ -388,6 +398,7 @@ where
     let mut app = app?;
     let mut left_panel_height: usize = 20; // Default page size
     let mut right_panel_height: u16 = 20; // Default content page size
+    let mut right_panel_width: u16 = 80; // Default content panel width
     let mut content_area = ratatui::layout::Rect::default();
     let mut prev_was_image = false;
 
@@ -475,6 +486,7 @@ where
             // Update panel heights and content area for page size / image placement
             left_panel_height = chunks[0].height.saturating_sub(2) as usize;
             right_panel_height = chunks[1].height.saturating_sub(2);
+            right_panel_width = chunks[1].width.saturating_sub(2);
             content_area = chunks[1];
         })?;
 
@@ -512,7 +524,7 @@ where
                     if app.focus == Focus::Tree {
                         app.page_down(left_panel_height);
                     } else {
-                        app.scroll_content_down(right_panel_height, right_panel_height);
+                        app.scroll_content_down(right_panel_height, right_panel_height, right_panel_width);
                     }
                 }
                 KeyCode::PageUp => {
@@ -531,7 +543,7 @@ where
                     app.load_file_content();
                 }
                 KeyCode::Home if app.focus == Focus::Content => app.scroll_content_to_top(),
-                KeyCode::End if app.focus == Focus::Content => app.scroll_content_to_bottom(right_panel_height),
+                KeyCode::End if app.focus == Focus::Content => app.scroll_content_to_bottom(right_panel_height, right_panel_width),
                 KeyCode::Enter => app.enter_directory()?,
                 KeyCode::Backspace | KeyCode::Char('h') => app.go_up_directory()?,
                 _ => {}
